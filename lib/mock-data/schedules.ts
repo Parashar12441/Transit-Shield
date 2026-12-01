@@ -397,33 +397,55 @@ export function calculateBusScheduleState(
       : (tripDuration - elapsedMinutesInTrip);
 
     // Locate preceding and upcoming stops
-    for (let i = 0; i < stops.length; i++) {
-      const s = stops[i];
-      const dwellHalfMin = (s.expectedDwellSec / 60) / 2;
+    if (direction === 1) {
+      for (let i = 0; i < stops.length; i++) {
+        const s = stops[i];
+        const dwellHalfMin = (s.expectedDwellSec / 60) / 2;
 
-      // Check if currently stopped at this station
-      if (Math.abs(scheduledOffset - s.offsetMinutes) <= dwellHalfMin) {
-        isDwelling = true;
-        dwellingStopName = s.stopName;
-      }
+        if (Math.abs(scheduledOffset - s.offsetMinutes) <= dwellHalfMin) {
+          isDwelling = true;
+          dwellingStopName = s.stopName;
+        }
 
-      if (scheduledOffset >= s.offsetMinutes) {
-        prevStopName = s.stopName;
-        if (i < stops.length - 1) {
-          nextStopName = stops[i + 1].stopName;
-          etaNextStopMin = Math.max(1, Math.round(stops[i + 1].offsetMinutes - scheduledOffset));
-        } else {
-          nextStopName = s.stopName;
-          etaNextStopMin = 0;
+        if (scheduledOffset >= s.offsetMinutes) {
+          prevStopName = s.stopName;
+          if (i < stops.length - 1) {
+            nextStopName = stops[i + 1].stopName;
+            etaNextStopMin = Math.max(1, Math.round(stops[i + 1].offsetMinutes - scheduledOffset));
+          } else {
+            nextStopName = s.stopName;
+            etaNextStopMin = 0;
+          }
         }
       }
-    }
+    } else {
+      // Inbound trip: travelling from stops[last] -> stops[0] as scheduledOffset decreases
+      prevStopName = stops[stops.length - 1].stopName;
+      nextStopName = stops.length > 1 ? stops[stops.length - 2].stopName : prevStopName;
+      etaNextStopMin = stops.length > 1
+        ? Math.max(1, Math.round(stops[stops.length - 1].offsetMinutes - stops[stops.length - 2].offsetMinutes))
+        : 0;
 
-    if (direction === -1) {
-      // Invert next / prev for inbound trip
-      const temp = prevStopName;
-      prevStopName = nextStopName;
-      nextStopName = temp;
+      for (let i = stops.length - 1; i >= 0; i--) {
+        const s = stops[i];
+        const dwellHalfMin = (s.expectedDwellSec / 60) / 2;
+
+        if (Math.abs(scheduledOffset - s.offsetMinutes) <= dwellHalfMin) {
+          isDwelling = true;
+          dwellingStopName = s.stopName;
+        }
+
+        if (scheduledOffset <= s.offsetMinutes) {
+          prevStopName = s.stopName;
+          if (i > 0) {
+            nextStopName = stops[i - 1].stopName;
+            etaNextStopMin = Math.max(1, Math.round(scheduledOffset - stops[i - 1].offsetMinutes));
+          } else {
+            nextStopName = s.stopName;
+            etaNextStopMin = 0;
+          }
+        }
+      }
     }
   }
 

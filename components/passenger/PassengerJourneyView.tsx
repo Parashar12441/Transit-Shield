@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/context/AuthContext";
 import { useFleet } from "@/lib/context/FleetContext";
 import { ROUTE_SCHEDULES } from "@/lib/mock-data/schedules";
@@ -55,8 +56,9 @@ const FleetMap = dynamic(() => import("@/components/dashboard/FleetMap"), {
 });
 
 export function PassengerJourneyView() {
+  const router = useRouter();
   const { currentUser, switchRole } = useAuth();
-  const { buses, routes } = useFleet();
+  const { buses, routes, triggerSimulatedSos } = useFleet();
 
   // Find preferred bus based on user's corridor or default to first bus with schedule
   const preferredRouteCode = currentUser?.stationOrLocation?.split(":")[0]?.trim() || "KE-1";
@@ -80,14 +82,33 @@ export function PassengerJourneyView() {
 
   const activeBus: BusTelemetry = buses.find((b) => b.id === activeBusId) || defaultBus || buses[0];
   const activeRoute = routes.find((r) => r.id === activeBus.routeId) || matchedRoute || routes[0];
+  const routeSchedule = ROUTE_SCHEDULES[activeRoute.id];
   const schedule = activeBus.scheduleStatus;
+  const terminalStopName =
+    activeBus.direction === -1
+      ? activeRoute.stops[0]?.name
+      : activeRoute.stops[activeRoute.stops.length - 1]?.name;
 
-  // Set default destination stop to the last stop on the route
+  // Reset destination stop when switching to a bus on a different route
   useEffect(() => {
-    if (activeRoute?.stops && activeRoute.stops.length > 0 && !destinationStop) {
-      setDestinationStop(activeRoute.stops[activeRoute.stops.length - 1].name);
+    const stops = activeRoute?.stops || [];
+    if (stops.length === 0) return;
+    const isValidForRoute = stops.some((s) => s.name === destinationStop);
+    if (!destinationStop || !isValidForRoute) {
+      const defaultTarget =
+        activeBus.direction === -1 ? stops[0].name : stops[stops.length - 1].name;
+      setDestinationStop(defaultTarget);
     }
-  }, [activeRoute, destinationStop]);
+  }, [activeRoute, activeBus.direction, destinationStop]);
+
+  // Shared Passenger SOS handler wired to FleetContext Incident Command
+  const handlePassengerSos = () => {
+    if (!sosConfirmed) {
+      triggerSimulatedSos(activeBus.id);
+    }
+    setSosConfirmed(true);
+    setTimeout(() => setSosConfirmed(false), 5000);
+  };
 
   // Scroll active stop into view on the ribbon
   const handleScrollToActiveStop = () => {
@@ -123,7 +144,7 @@ export function PassengerJourneyView() {
 
   // Copy shareable live ride message
   const handleShareRide = () => {
-    const text = `🚌 Tracking my Kanpur e-Bus:\n• Bus: ${activeBus.id} (${activeBus.registration})\n• Route: ${activeRoute.code}: ${activeRoute.name}\n• Current Speed: ${activeBus.speedKmh} km/h\n• Next Stop: ${schedule?.nextStop || "In Transit"} (ETA: ~${schedule?.etaNextStopMin || 2} min)\n• Final Destination: ${activeRoute.stops[activeRoute.stops.length - 1]?.name || "IIT Kanpur"}\n• Live on Nexus Transit Portal`;
+    const text = `🚌 Tracking my Kanpur e-Bus:\n• Bus: ${activeBus.id} (${activeBus.registration})\n• Route: ${activeRoute.code}: ${activeRoute.name}\n• Current Speed: ${activeBus.speedKmh} km/h\n• Next Stop: ${schedule?.nextStop || "In Transit"} (ETA: ~${schedule?.etaNextStopMin || 2} min)\n• Final Destination: ${terminalStopName || "IIT Kanpur"}\n• Live on Nexus Transit Portal`;
     if (navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(text);
       setCopiedShare(true);
@@ -131,13 +152,13 @@ export function PassengerJourneyView() {
     }
   };
 
-  // Calculate stops remaining to destination
+  // Calculate stops remaining to destination (works for both outbound & inbound directions)
   const stopsList = activeRoute?.stops || [];
   const currentStopIndex = stopsList.findIndex((s) => s.name === schedule?.currentOrPrevStop);
   const destinationStopIndex = stopsList.findIndex((s) => s.name === destinationStop);
   const remainingStopsCount =
     destinationStopIndex >= 0 && currentStopIndex >= 0
-      ? Math.max(0, destinationStopIndex - currentStopIndex)
+      ? Math.abs(destinationStopIndex - currentStopIndex)
       : destinationStopIndex >= 0
       ? destinationStopIndex
       : 3;
@@ -259,10 +280,7 @@ export function PassengerJourneyView() {
 
           {/* Action 4: Passenger SOS */}
           <button
-            onClick={() => {
-              setSosConfirmed(true);
-              setTimeout(() => setSosConfirmed(false), 5000);
-            }}
+            onClick={handlePassengerSos}
             className={`py-2.5 px-1.5 rounded-xl font-bold font-mono text-xs flex flex-col items-center justify-center gap-1 transition-all shadow-md active:scale-95 ${
               sosConfirmed
                 ? "bg-nexus-critical text-white shadow-glow-critical animate-pulse"
@@ -364,7 +382,7 @@ export function PassengerJourneyView() {
           <div className="text-[10px] font-mono text-tx-muted border-t border-border/70 pt-2 flex items-center justify-between">
             <span>Interval: Every {schedule?.headwayMinutes || 15}m</span>
             <span className="text-tx-secondary truncate max-w-[120px]">
-              End: {activeRoute.stops[activeRoute.stops.length - 1]?.name}
+              End: {terminalStopName}
             </span>
           </div>
         </div>
@@ -468,7 +486,9 @@ export function PassengerJourneyView() {
         >
           <div className="flex items-center min-w-[700px] px-2">
             {stopsList.map((stop, idx) => {
-              const isPast = currentStopIndex >= 0 && idx < currentStopIndex;
+              const isPast =
+                currentStopIndex >= 0 &&
+                (activeBus.direction === -1 ? idx > currentStopIndex : idx < currentStopIndex);
               const isCurrent =
                 schedule?.currentOrPrevStop === stop.name ||
                 (schedule?.nextStop === stop.name && !isPast);
@@ -757,10 +777,7 @@ export function PassengerJourneyView() {
           </div>
 
           <button
-            onClick={() => {
-              setSosConfirmed(true);
-              setTimeout(() => setSosConfirmed(false), 5000);
-            }}
+            onClick={handlePassengerSos}
             className="w-full py-2.5 px-3 rounded-lg bg-nexus-critical/20 hover:bg-nexus-critical/30 text-nexus-critical border border-nexus-critical/50 text-xs font-mono font-bold flex items-center justify-center gap-2 transition-all shadow-glow-critical"
           >
             <ShieldAlert className="w-4 h-4" />
@@ -789,20 +806,28 @@ export function PassengerJourneyView() {
           <div className="text-[11px] font-mono text-tx-secondary space-y-1.5 p-2 rounded-lg bg-bg-elevated/70 border border-border">
             <div className="flex justify-between">
               <span className="text-tx-muted">Hours:</span>
-              <span className="text-tx-primary font-bold">06:00 AM – 10:30 PM</span>
+              <span className="text-tx-primary font-bold">
+                {routeSchedule
+                  ? `${routeSchedule.operatingHours.firstBus} – ${routeSchedule.operatingHours.lastBus}`
+                  : "06:00 AM – 10:30 PM"}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-tx-muted">Frequency:</span>
-              <span className="text-nexus-safe font-bold">Every 15 mins</span>
+              <span className="text-nexus-safe font-bold">
+                Every {routeSchedule?.peakFrequencyMin || schedule?.headwayMinutes || 15} mins
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-tx-muted">Departures:</span>
-              <span className="text-nexus-cyan font-bold">48 Trips Daily</span>
+              <span className="text-nexus-cyan font-bold">
+                {routeSchedule?.dailyDepartures?.length || 48} Trips Daily
+              </span>
             </div>
           </div>
 
           <button
-            onClick={() => (window.location.href = "/routes")}
+            onClick={() => router.push("/routes")}
             className="w-full py-2 px-3 rounded-lg bg-bg-elevated hover:bg-bg-hover text-tx-secondary hover:text-tx-primary border border-border text-xs font-mono flex items-center justify-center gap-1.5 transition-colors"
           >
             <span>View Full Timetables</span>

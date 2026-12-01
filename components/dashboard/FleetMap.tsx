@@ -110,6 +110,7 @@ export function FleetMap({
 
   const selectedBus = buses.find((b) => b.id === selectedBusId);
   const selectedBusRouteId = selectedBus?.routeId;
+  const singleBusRouteId = singleBusId ? buses.find((b) => b.id === singleBusId)?.routeId : undefined;
 
   const handleInjectChaloSample = async () => {
     const samplePayload = {
@@ -352,7 +353,7 @@ export function FleetMap({
     routesLayerRef.current.clearLayers();
 
     // If singleBusId or passengerMode, filter to only the route for that bus or focusedRouteId
-    const targetRouteId = focusedRouteId || (singleBusId ? buses.find((b) => b.id === singleBusId)?.routeId : undefined);
+    const targetRouteId = focusedRouteId || singleBusRouteId;
     const routesToDraw = (passengerMode || singleBusId) && targetRouteId
       ? routes.filter((r) => r.id === targetRouteId)
       : routes;
@@ -459,7 +460,7 @@ export function FleetMap({
         }
       });
     });
-  }, [mapReady, routes, showGeofences, selectedBusRouteId, focusedRouteId, singleBusId, passengerMode, buses]);
+  }, [mapReady, routes, showGeofences, selectedBusRouteId, focusedRouteId, singleBusId, singleBusRouteId, passengerMode]);
 
   // Center on single bus or focused route when singleBusId/focusedRouteId changes
   useEffect(() => {
@@ -467,27 +468,24 @@ export function FleetMap({
     const L = leafletRef.current || (window as any).L;
     if (!L) return;
 
+    const targetId = focusedRouteId || singleBusRouteId;
+    if (targetId) {
+      const route = routes.find((r) => r.id === targetId);
+      if (route && route.waypoints?.length) {
+        const bounds = L.latLngBounds(route.waypoints);
+        mapInstanceRef.current.fitBounds(bounds, { padding: [40, 40], animate: true });
+        return;
+      }
+    }
+
     if (singleBusId) {
       const bus = buses.find((b) => b.id === singleBusId);
       if (bus) {
-        const route = routes.find((r) => r.id === bus.routeId);
-        if (route && route.waypoints?.length) {
-          const bounds = L.latLngBounds(route.waypoints);
-          mapInstanceRef.current.fitBounds(bounds, { padding: [40, 40], animate: true });
-        } else {
-          mapInstanceRef.current.setView([bus.lat, bus.lng], 15, { animate: true });
-        }
+        mapInstanceRef.current.setView([bus.lat, bus.lng], 15, { animate: true });
       }
-      return;
     }
-
-    if (focusedRouteId) {
-      const route = routes.find((r) => r.id === focusedRouteId);
-      if (!route || !route.waypoints?.length) return;
-      const bounds = L.latLngBounds(route.waypoints);
-      mapInstanceRef.current.fitBounds(bounds, { padding: [40, 40], animate: true });
-    }
-  }, [focusedRouteId, singleBusId, mapReady, routes, buses]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedRouteId, singleBusId, singleBusRouteId, mapReady, routes]);
 
   // Update bus markers dynamically: PRECISELY LINE-ALIGNED OVERHEAD BUS SILHOUETTE
   useEffect(() => {

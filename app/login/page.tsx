@@ -64,25 +64,31 @@ export default function BootupLoginPage() {
     if (stage !== "BOOTUP") return;
 
     let currentProgress = 0;
+    let loginDelayTimer: ReturnType<typeof setTimeout> | null = null;
+
     const progressInterval = setInterval(() => {
       currentProgress += 2.5;
       if (currentProgress >= 100) {
         currentProgress = 100;
         clearInterval(progressInterval);
-        setTimeout(() => {
+        loginDelayTimer = setTimeout(() => {
           setStage("LOGIN");
         }, 500);
       }
       setBootProgress(Math.min(100, Math.round(currentProgress)));
     }, 35);
 
-    BOOTUP_STEPS.forEach((step, idx) => {
+    const stepTimers = BOOTUP_STEPS.map((step, idx) =>
       setTimeout(() => {
-        setCompletedSteps((prev) => [...prev, idx]);
-      }, step.delay);
-    });
+        setCompletedSteps((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
+      }, step.delay)
+    );
 
-    return () => clearInterval(progressInterval);
+    return () => {
+      clearInterval(progressInterval);
+      if (loginDelayTimer) clearTimeout(loginDelayTimer);
+      stepTimers.forEach(clearTimeout);
+    };
   }, [stage]);
 
   const handleSkipBoot = () => {
